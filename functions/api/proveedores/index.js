@@ -1,11 +1,14 @@
 // Por pagar: supplier bills (facturas de proveedores) that are paid little by little with abonos.
-// Stored in `pasivos` with tipo = 'proveedor', so they also count as Pasivo in the Balance.
+// Accrual accounting: each factura is stored as a PASIVO (`pasivos`, tipo = 'proveedor': what is still owed)
+// AND as a GASTO of its company (`gastos.pasivo_id`, dated on the factura date). Abonos only lower the pasivo.
 // Every user can see them and register bills and abonos; editing/deleting a bill: its author or the administrator.
 // GET  /api/proveedores?empresa&estado=abiertas|pagadas|todas&q
 // POST /api/proveedores   { empresa_id, fecha, proveedor, factura, concepto, monto, fecha_vencimiento, nota, abono_inicial }
-import { route, all, json, fail, isDate, text, number, empresaById, todayCO } from '../../_lib/util.js';
+import { route, all, json, fail, isDate, text, number, empresaById, todayCO, IVA_TARIFAS } from '../../_lib/util.js';
 import { insertSql } from '../../_lib/records.js';
+import { gastoDeFactura } from '../../_lib/facturas.js';
 
+// Returns { pasivo, extra }: the debt fields, and what the mirrored gasto needs (categoría, NIT, IVA rate).
 export async function parseFactura(env, b) {
   if (!isDate(b.fecha)) fail('bad_date');
   const e = await empresaById(env, b.empresa_id);
@@ -20,16 +23,25 @@ export async function parseFactura(env, b) {
     fecha_vencimiento = b.fecha_vencimiento;
   }
   const factura = text(b.factura, 60) || null;
+  const concepto = text(b.concepto, 160) || (factura ? `Factura ${factura}` : 'Factura');
+  const personal = e.slug === 'personal'; // Personal: the concepto is the categoría, no IVA
+  const categoria = personal ? concepto : text(b.categoria, 60);
+  if (!categoria) fail('bad_categoria');
+  const tarifa = personal || b.iva_tarifa === '' || b.iva_tarifa == null ? 0 : number(b.iva_tarifa);
+  if (!IVA_TARIFAS.includes(tarifa)) fail('bad_iva');
   return {
-    tipo: 'proveedor',
-    empresa_id: e.id,
-    fecha: b.fecha,
-    acreedor,
-    factura,
-    concepto: text(b.concepto, 160) || (factura ? `Factura ${factura}` : 'Factura'),
-    monto,
-    fecha_vencimiento,
-    nota: text(b.nota, 500) || null,
+    pasivo: {
+      tipo: 'proveedor',
+      empresa_id: e.id,
+      fecha: b.fecha,
+      acreedor,
+      factura,
+      concepto,
+      monto,
+      fecha_vencimiento,
+      nota: text(b.nota, 500) || null,
+    },
+    extra: { categoria, nit: personal ? null : text(b.nit, 30) || null, iva_tarifa: tarifa },
   };
 }
 
@@ -43,8 +55,10 @@ export const onRequestGet = route(async ({ env, url }) => {
   const rows = await all(
     env,
     `SELECT p.*, e.nombre AS empresa, e.color AS empresa_color, u.display_name AS creado_por,
-            COALESCE((SELECT SUM(g.monto) FROM pasivo_pagos g WHERE g.pasivo_id = p.id), 0) AS abonado
+            COALESCE((SELECT SUM(g.monto) FROM pasivo_pagos g WHERE g.pasivo_id = p.id), 0) AS abonado,
+            x.id AS gasto_id, x.categoria, x.nit, x.iva_tarifa, x.base, x.iva
        FROM pasivos p LEFT JOIN empresas e ON e.id = p.empresa_id LEFT JOIN users u ON u.id = p.created_by
+       LEFT JOIN gastos x ON x.pasivo_id = p.id
       WHERE ${where.join(' AND ')} ORDER BY p.fecha DESC, p.id DESC LIMIT 1000`,
     args
   );
@@ -85,16 +99,26 @@ export const onRequestGet = route(async ({ env, url }) => {
 });
 
 export const onRequestPost = route(async ({ env, user, body }) => {
-  const v = await parseFactura(env, body);
+  const { pasivo, extra } = await parseFactura(env, body);
   const inicial = body.abono_inicial === '' || body.abono_inicial == null ? 0 : Math.round(number(body.abono_inicial));
   if (!(inicial >= 0)) fail('bad_abono');
-  if (inicial > v.monto) fail('abono_mayor_saldo', 400, { saldo: v.monto });
-  const { sql, args } = insertSql('pasivos', { ...v, created_by: user.id });
+  if (inicial > pasivo.monto) fail('abono_mayor_saldo', 400, { saldo: pasivo.monto });
+  const { sql, args } = insertSql('pasivos', { ...pasivo, created_by: user.id });
   const r = await env.DB.prepare(sql).bind(...args).run();
   const id = r.meta.last_row_id;
+  // the gasto of the company (+ the first abono, if any) in one atomic batch
+  const g = insertSql('gastos', { ...gastoDeFactura(pasivo, extra), pasivo_id: id, created_by: user.id });
+  const stmts = [env.DB.prepare(g.sql).bind(...g.args)];
   if (inicial > 0) {
-    await env.DB.prepare(`INSERT INTO pasivo_pagos (pasivo_id, fecha, monto, nota, created_by) VALUES (?, ?, ?, ?, ?)`)
-      .bind(id, v.fecha, inicial, 'Abono inicial', user.id).run();
+    stmts.push(
+      env.DB.prepare(`INSERT INTO pasivo_pagos (pasivo_id, fecha, monto, nota, created_by) VALUES (?, ?, ?, ?, ?)`).bind(id, pasivo.fecha, inicial, 'Abono inicial', user.id)
+    );
+  }
+  try {
+    await env.DB.batch(stmts);
+  } catch (e) {
+    await env.DB.prepare(`DELETE FROM pasivos WHERE id = ?`).bind(id).run(); // never leave a factura without its gasto
+    throw e;
   }
   return json({ ok: true, id });
 });

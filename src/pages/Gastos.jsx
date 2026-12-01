@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, qs } from '../lib/api.js';
 import { useApp } from '../App.jsx';
 import { cop, num, shortDay, medioLabel, downloadCsv } from '../lib/format.js';
@@ -42,10 +42,10 @@ export default function Gastos() {
   function exportar() {
     downloadCsv(
       `gastos_${filtro.desde}_${filtro.hasta}.csv`,
-      ['Fecha', 'Empresa', 'Proveedor', 'NIT', 'Factura', 'Categoría', 'Concepto', 'Cantidad', 'Unidad', 'Precio unitario', 'Precio incluye IVA', 'Tarifa IVA %', 'Base', 'IVA', 'Total', 'Medio de pago', 'Nota', 'Registró'],
+      ['Fecha', 'Empresa', 'Proveedor', 'NIT', 'Factura', 'Categoría', 'Concepto', 'Cantidad', 'Unidad', 'Precio unitario', 'Precio incluye IVA', 'Tarifa IVA %', 'Base', 'IVA', 'Total', 'Medio de pago', 'Por pagar a proveedor', 'Saldo de la factura', 'Nota', 'Registró'],
       data.rows.map((r) => [
         r.fecha, r.empresa, r.proveedor, r.nit, r.factura, r.categoria, r.concepto, r.cantidad, r.unidad, r.precio_unitario,
-        r.precio_incluye_iva ? 'Sí' : 'No', r.iva_tarifa, r.base, r.iva, r.total, medioLabel(r.medio_pago), r.nota, r.creado_por,
+        r.precio_incluye_iva ? 'Sí' : 'No', r.iva_tarifa, r.base, r.iva, r.total, medioLabel(r.medio_pago), r.pasivo_id ? 'Sí' : 'No', r.pasivo_id ? r.factura_saldo : '', r.nota, r.creado_por,
       ])
     );
   }
@@ -54,7 +54,7 @@ export default function Gastos() {
     <div className="space-y-5">
       <PageHeader
         title="Gastos"
-        subtitle="Todo lo que se paga, con el IVA separado para la declaración."
+        subtitle="Todo lo que se compra o se paga, con el IVA separado. Las facturas por pagar cuentan desde su fecha, aunque no se hayan pagado."
         action={
           <button className="btn btn-primary" onClick={() => setEditing('new')}>
             <IconPlus /> Nuevo gasto
@@ -127,6 +127,15 @@ export default function Gastos() {
                           {r.factura && <>Fact. {r.factura}</>}
                         </div>
                       )}
+                      {r.pasivo_id && (
+                        <div className="mt-1">
+                          {r.factura_saldo > 0 ? (
+                            <span className="inline-block whitespace-nowrap text-xs font-semibold rounded-full bg-[#FBEFD9] text-warn px-2 py-0.5">Por pagar {cop(r.factura_saldo)}</span>
+                          ) : (
+                            <span className="inline-block whitespace-nowrap text-xs font-semibold rounded-full bg-[#E3EFE8] text-farm-green px-2 py-0.5">Pagada ✓</span>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td data-label="Concepto" className="px-3 py-2">
                       <span className="text-xs font-semibold text-ink-soft uppercase tracking-wide">{r.categoria}</span>
@@ -143,13 +152,21 @@ export default function Gastos() {
                     </td>
                     <td data-label="Total" className="px-3 py-2 text-right font-semibold whitespace-nowrap">{cop(r.total)}</td>
                     <td data-label="" className="px-3 py-2">
-                      {canEdit(r) && (
-                        <div className="flex items-center justify-end gap-1">
-                          <button className="text-farm-green font-medium text-sm underline underline-offset-2 px-2 min-h-[40px]" onClick={() => setEditing(r)}>
-                            Corregir
-                          </button>
-                          <ConfirmDelete table="gastos" id={r.id} onDeleted={load} />
+                      {r.pasivo_id ? (
+                        <div className="flex items-center justify-end">
+                          <Link to="/por-pagar?estado=todas" className="text-farm-green font-medium text-sm underline underline-offset-2 px-2 min-h-[40px] inline-flex items-center whitespace-nowrap">
+                            Ver en Por pagar
+                          </Link>
                         </div>
+                      ) : (
+                        canEdit(r) && (
+                          <div className="flex items-center justify-end gap-1">
+                            <button className="text-farm-green font-medium text-sm underline underline-offset-2 px-2 min-h-[40px]" onClick={() => setEditing(r)}>
+                              Corregir
+                            </button>
+                            <ConfirmDelete table="gastos" id={r.id} onDeleted={load} />
+                          </div>
+                        )
                       )}
                     </td>
                   </tr>

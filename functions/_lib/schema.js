@@ -5,6 +5,8 @@
 // on an existing one, and when two requests arrive at the same moment.
 // The same SQL lives in migrations/0001_init.sql for people who prefer the command line.
 
+import { backfillFacturas } from './facturas.js';
+
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -181,6 +183,19 @@ async function migrate(env) {
     }
   }
   await env.DB.prepare(`CREATE INDEX IF NOT EXISTS idx_pas_tipo ON pasivos(tipo, empresa_id)`).run();
+
+  // gastos.pasivo_id: the gasto that mirrors a supplier factura (Por pagar). One factura = one gasto (unique index).
+  // Then every factura that already existed becomes a gasto too (one time). See functions/_lib/facturas.js.
+  const gas = (await env.DB.prepare(`PRAGMA table_info(gastos)`).all()).results || [];
+  if (!gas.some((c) => c.name === 'pasivo_id')) {
+    try {
+      await env.DB.prepare(`ALTER TABLE gastos ADD COLUMN pasivo_id INTEGER`).run();
+    } catch (e) {
+      if (!/duplicate column/i.test(String(e && e.message ? e.message : e))) throw e;
+    }
+  }
+  await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_gas_pasivo ON gastos(pasivo_id) WHERE pasivo_id IS NOT NULL`).run();
+  await backfillFacturas(env);
 
   // Personal money is now the company "Personal". Move anything saved in the old separate table, then drop it.
   const old = await env.DB.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='personales'`).first();

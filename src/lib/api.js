@@ -29,6 +29,7 @@ const ERRORS_ES = {
   max_despostes: (d) => `Máximo 5 despostes por día${d.ya ? ` (ese día ya hay ${d.ya})` : ''}.`,
   sin_saldo: 'Este desposte se pagó completo en efectivo: no queda nada por cobrar.',
   bad_acreedor: 'Escribe a quién se le debe.',
+  gasto_de_factura: 'Este gasto viene de una factura por pagar. Corrígelo o elimínalo desde Cuentas → Por pagar.',
   bad_tipo: 'Elige el tipo.',
   bad_categoria: 'Elige una categoría.',
   bad_descripcion: 'Escribe una descripción.',

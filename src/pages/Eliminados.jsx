@@ -64,7 +64,7 @@ export default function Eliminados() {
                   return (
                     <tr key={r.id} className="border-t border-line align-top">
                       <td data-label="Cuándo" className="px-3 py-2 whitespace-nowrap">{whenLabel(r.deleted_at)}</td>
-                      <td data-label="Tipo" className="px-3 py-2">{TABLES[r.table_name] || r.table_name}</td>
+                      <td data-label="Tipo" className="px-3 py-2">{r.table_name === 'pasivos' && p.tipo === 'proveedor' ? 'Factura por pagar' : TABLES[r.table_name] || r.table_name}</td>
                       <td data-label="Registro" className="px-3 py-2">
                         <b>{p.cliente || p.proveedor || p.acreedor || p.tipo}</b> · {p.concepto || p.descripcion}
                         <div className="text-xs text-ink-soft">del {shortDay(p.fecha)}</div>

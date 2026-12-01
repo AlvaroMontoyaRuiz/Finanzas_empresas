@@ -122,7 +122,7 @@ const SECCIONES = [
 const NUEVOS = [
   { to: '/ingresos?nuevo=1', label: 'Ingreso', hint: 'Una venta o el total del día', icon: IIngreso, tone: 'text-ingreso bg-[#E3EFE8]' },
   { to: '/gastos?nuevo=1', label: 'Gasto', hint: 'Una compra o un pago, con IVA', icon: IGasto, tone: 'text-gasto bg-[#FBEFD9]' },
-  { to: '/por-pagar?nuevo=1', label: 'Factura de proveedor', hint: 'Para ir pagando con abonos', icon: IPagar, tone: 'text-[#5B3FA0] bg-[#EEE8F8]' },
+  { to: '/por-pagar?nuevo=1', label: 'Factura de proveedor', hint: 'Cuenta como gasto; se paga con abonos', icon: IPagar, tone: 'text-[#5B3FA0] bg-[#EEE8F8]' },
 ];
 
 const iniciales = (n = '') => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '·';

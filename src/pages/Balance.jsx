@@ -246,7 +246,7 @@ export default function Balance() {
 
       <Panel>
         <Filtros value={filtro} onChange={setFiltro} empresas={empresas} />
-        <p className="text-xs text-ink-soft mt-2">El periodo solo aplica a ingresos y egresos. Activo, pasivo y deudas muestran cómo están hoy.</p>
+        <p className="text-xs text-ink-soft mt-2">El periodo solo aplica a ingresos y egresos. Activo, pasivo y deudas muestran cómo están hoy. Las facturas por pagar cuentan como egreso desde la fecha de la factura (aunque no se hayan pagado) y lo que falta por pagar está en el pasivo; los abonos solo bajan el pasivo.</p>
       </Panel>
 
       {err && <p className="text-alert text-sm">No se pudo cargar: {err}</p>}
@@ -260,7 +260,7 @@ export default function Balance() {
             <Tile label="Pasivo (lo que debo)" value={cop(bal.pasivo.total)} sub={bal.pasivo.n ? `Deudas ${cop(bal.pasivo.deudas)} + proveedores ${cop(bal.pasivo.proveedores)}${bal.pasivo.vencidas ? ` · ${bal.pasivo.vencidas} vencida${bal.pasivo.vencidas > 1 ? 's' : ''}` : ''}` : 'Sin deudas abiertas'} tone={bal.pasivo.total > 0 ? 'warn' : ''} />
             <Tile label="Patrimonio (activo − pasivo)" value={cop(patri)} tone={patri < 0 ? 'bad' : 'good'} big />
             <Tile label="Ingresos del periodo" value={cop(bal.periodo.ingresos)} sub={`${bal.periodo.nIngresos} registros`} tone="good" />
-            <Tile label="Egresos del periodo" value={cop(bal.periodo.egresos)} sub={`Resultado: ${cop(bal.periodo.resultado)}`} />
+            <Tile label="Egresos del periodo" value={cop(bal.periodo.egresos)} sub={`Resultado: ${cop(bal.periodo.resultado)}${bal.periodo.facturas > 0 ? ` · incluye ${cop(bal.periodo.facturas)} en facturas de proveedores` : ''}`} />
             <Tile label="Deuda neta" value={cop(neta)} sub={neta >= 0 ? 'Te deben más de lo que debes' : 'Debes más de lo que te deben'} tone={neta < 0 ? 'bad' : 'good'} />
           </div>
 
@@ -291,26 +291,49 @@ export default function Balance() {
               )}
             </Panel>
           </div>
-          <Panel title="Resultado por empresa" subtitle="Ingresos y egresos del periodo, incluida Personal.">
+          <Panel title="Balance por empresa" subtitle="Resultado del periodo (con las facturas por pagar incluidas) y lo que cada empresa tiene y debe hoy. Por pagar = facturas de proveedores sin pagar.">
             <div className="rtable-wrap overflow-x-auto rounded-xl border border-line">
-              <table className="rtable w-full text-[15px]">
+              <table className="rtable w-full text-sm">
                 <thead className="bg-field text-left text-ink-soft">
                   <tr>
-                    <th className="px-3 py-2 font-medium">Empresa</th>
-                    <th className="px-3 py-2 font-medium text-right">Ingresos</th>
-                    <th className="px-3 py-2 font-medium text-right">Egresos</th>
-                    <th className="px-3 py-2 font-medium text-right">Resultado</th>
+                    <th className="px-2.5 py-2 font-medium">Empresa</th>
+                    <th className="px-2.5 py-2 font-medium text-right">Ingresos</th>
+                    <th className="px-2.5 py-2 font-medium text-right">Egresos</th>
+                    <th className="px-2.5 py-2 font-medium text-right">Resultado</th>
+                    <th className="px-2.5 py-2 font-medium text-right">Por cobrar</th>
+                    <th className="px-2.5 py-2 font-medium text-right">Activos</th>
+                    <th className="px-2.5 py-2 font-medium text-right">Por pagar</th>
+                    <th className="px-2.5 py-2 font-medium text-right">Deudas</th>
+                    <th className="px-2.5 py-2 font-medium text-right">Patrimonio</th>
                   </tr>
                 </thead>
                 <tbody>
                   {bal.porEmpresa.filter((e) => !filtro.empresa || Number(filtro.empresa) === e.id).map((e) => (
                     <tr key={e.id} className="border-t border-line">
-                      <td data-label="Empresa" className="px-3 py-2"><EmpresaTag nombre={e.nombre} color={e.color} /></td>
-                      <td data-label="Ingresos" className="px-3 py-2 text-right whitespace-nowrap text-ingreso">{cop(e.ingresos)}</td>
-                      <td data-label="Egresos" className="px-3 py-2 text-right whitespace-nowrap">{cop(e.egresos)}</td>
-                      <td data-label="Resultado" className={`px-3 py-2 text-right whitespace-nowrap font-semibold ${e.resultado < 0 ? 'text-alert' : ''}`}>{cop(e.resultado)}</td>
+                      <td data-label="Empresa" className="px-2.5 py-2"><EmpresaTag nombre={e.nombre} color={e.color} /></td>
+                      <td data-label="Ingresos" className="px-2.5 py-2 text-right whitespace-nowrap text-ingreso">{cop(e.ingresos)}</td>
+                      <td data-label="Egresos" className="px-2.5 py-2 text-right whitespace-nowrap">{cop(e.egresos)}</td>
+                      <td data-label="Resultado" className={`px-2.5 py-2 text-right whitespace-nowrap font-semibold ${e.resultado < 0 ? 'text-alert' : ''}`}>{cop(e.resultado)}</td>
+                      <td data-label="Por cobrar" className="px-2.5 py-2 text-right whitespace-nowrap">{cop(e.porCobrar)}</td>
+                      <td data-label="Activos" className="px-2.5 py-2 text-right whitespace-nowrap">{cop(e.activos)}</td>
+                      <td data-label="Por pagar" className="px-2.5 py-2 text-right whitespace-nowrap text-warn">{cop(e.porPagar)}</td>
+                      <td data-label="Deudas" className="px-2.5 py-2 text-right whitespace-nowrap text-warn">{cop(e.deudas)}</td>
+                      <td data-label="Patrimonio" className={`px-2.5 py-2 text-right whitespace-nowrap font-semibold ${e.patrimonio < 0 ? 'text-alert' : ''}`}>{cop(e.patrimonio)}</td>
                     </tr>
                   ))}
+                  {bal.general && (bal.general.activos > 0 || bal.general.deudas > 0) && (
+                    <tr className="border-t border-line">
+                      <td data-label="Empresa" className="px-2.5 py-2 text-ink-soft">General (sin empresa)</td>
+                      <td data-label="Ingresos" className="px-2.5 py-2 text-right text-ink-faint">—</td>
+                      <td data-label="Egresos" className="px-2.5 py-2 text-right text-ink-faint">—</td>
+                      <td data-label="Resultado" className="px-2.5 py-2 text-right text-ink-faint">—</td>
+                      <td data-label="Por cobrar" className="px-2.5 py-2 text-right text-ink-faint">—</td>
+                      <td data-label="Activos" className="px-2.5 py-2 text-right whitespace-nowrap">{cop(bal.general.activos)}</td>
+                      <td data-label="Por pagar" className="px-2.5 py-2 text-right text-ink-faint">—</td>
+                      <td data-label="Deudas" className="px-2.5 py-2 text-right whitespace-nowrap text-warn">{cop(bal.general.deudas)}</td>
+                      <td data-label="Patrimonio" className={`px-2.5 py-2 text-right whitespace-nowrap font-semibold ${bal.general.patrimonio < 0 ? 'text-alert' : ''}`}>{cop(bal.general.patrimonio)}</td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

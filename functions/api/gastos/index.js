@@ -19,7 +19,9 @@ export const onRequestGet = route(async ({ env, url }) => {
   const w = whereSql(f.where);
   const rows = await all(
     env,
-    `SELECT g.*, e.nombre AS empresa, e.color AS empresa_color, u.display_name AS creado_por
+    `SELECT g.*, e.nombre AS empresa, e.color AS empresa_color, u.display_name AS creado_por,
+            CASE WHEN g.pasivo_id IS NULL THEN NULL
+                 ELSE (SELECT p.monto FROM pasivos p WHERE p.id = g.pasivo_id) - COALESCE((SELECT SUM(x.monto) FROM pasivo_pagos x WHERE x.pasivo_id = g.pasivo_id), 0) END AS factura_saldo
        FROM gastos g JOIN empresas e ON e.id = g.empresa_id LEFT JOIN users u ON u.id = g.created_by
        ${w} ORDER BY g.fecha DESC, g.id DESC LIMIT ${limit}`,
     f.args

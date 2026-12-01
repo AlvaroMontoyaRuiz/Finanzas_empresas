@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, qs } from '../lib/api.js';
 import { useApp } from '../App.jsx';
-import { cop, shortDay, localToday, parseNum, downloadCsv } from '../lib/format.js';
+import { cop, num, shortDay, localToday, parseNum, ivaSplit, downloadCsv, IVA_TARIFAS, CATEGORIAS_GASTO } from '../lib/format.js';
 import { Panel, PageHeader, Skeleton, Modal, ErrorBox, EmpresaTag, Segmented, IconPlus, IconDownload } from '../components/ui.jsx';
 import { Field, NumberInput, EmpresaPicker, useSugerencias, DataList, lastEmpresa } from '../components/fields.jsx';
 import ConfirmDelete from '../components/ConfirmDelete.jsx';
@@ -24,8 +24,11 @@ function FacturaForm({ row, onSaved, onCancel }) {
     empresa_id: row?.empresa_id || empresaInicial(empresas),
     fecha: row?.fecha || localToday(),
     proveedor: row?.acreedor || '',
+    nit: row?.nit || '',
     factura: row?.factura || '',
     concepto: row?.concepto || '',
+    categoria: row?.categoria || '',
+    iva_tarifa: row?.iva_tarifa ?? 0,
     monto: row ? String(row.monto) : '',
     abono_inicial: '',
     fecha_vencimiento: row?.fecha_vencimiento || '',
@@ -34,18 +37,36 @@ function FacturaForm({ row, onSaved, onCancel }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const sug = useSugerencias(f.empresa_id);
+  const tocoCategoria = useRef(!!row?.categoria);
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v && v.target ? v.target.value : v }));
+  const empresa = empresas.find((e) => e.id === Number(f.empresa_id));
+  const personal = empresa?.slug === 'personal'; // Personal: the concepto is the categoría, no IVA
+
+  // New factura: suggest the category most used by that company (until the user picks one).
+  const sugerida = sug.categorias[0] || '';
+  useEffect(() => {
+    if (!tocoCategoria.current && sugerida) setF((x) => ({ ...x, categoria: sugerida }));
+  }, [sugerida, f.empresa_id]);
+
+  function setProveedor(e) {
+    const v = e.target.value;
+    const known = sug.proveedores.find((p) => p.v === v);
+    setF((x) => ({ ...x, proveedor: v, nit: known && known.nit && !x.nit ? known.nit : x.nit }));
+  }
+
   const monto = parseNum(f.monto);
   const inicial = f.abono_inicial === '' ? 0 : parseNum(f.abono_inicial);
   const inicialMalo = !Number.isFinite(inicial) || inicial < 0 || (monto > 0 && inicial > monto);
-  const ok = f.empresa_id && f.fecha && f.proveedor.trim() && monto > 0 && !inicialMalo;
+  const tarifa = Number(f.iva_tarifa);
+  const iva = monto > 0 && !personal ? ivaSplit(1, monto, true, tarifa) : null;
+  const ok = f.empresa_id && f.fecha && f.proveedor.trim() && monto > 0 && !inicialMalo && (personal || f.categoria.trim());
 
   async function save(e) {
     e.preventDefault();
     setBusy(true);
     setErr('');
     try {
-      const body = { ...f, monto, abono_inicial: inicial };
+      const body = { ...f, monto, abono_inicial: inicial, iva_tarifa: tarifa };
       if (row) await api.put(`/api/proveedores/${row.id}`, body);
       else await api.post('/api/proveedores', body);
       lastEmpresa.set('pagar', f.empresa_id);
@@ -63,10 +84,14 @@ function FacturaForm({ row, onSaved, onCancel }) {
       <Field label="Empresa">
         <EmpresaPicker empresas={empresas} value={f.empresa_id} onChange={set('empresa_id')} />
       </Field>
+      <p className="rounded-xl bg-field px-4 py-3 text-sm text-ink-soft">
+        La factura se registra como <b className="text-ink">gasto de {empresa?.nombre || 'la empresa'}</b> con la fecha de la factura, aunque todavía no se pague.
+        Los abonos solo bajan lo que debes: no son un gasto nuevo.
+      </p>
       <div className="grid sm:grid-cols-2 gap-4">
         <Field label="Proveedor" htmlFor="f-prov">
-          <input id="f-prov" className="field" list="dl-prov-pagar" value={f.proveedor} onChange={set('proveedor')} placeholder="Ej: Frigorífico Guadalupe" />
-          <DataList id="dl-prov-pagar" items={sug.proveedores} />
+          <input id="f-prov" className="field" list="dl-prov-pagar" value={f.proveedor} onChange={setProveedor} placeholder="Ej: Frigorífico Guadalupe" />
+          <DataList id="dl-prov-pagar" items={sug.proveedores.map((p) => p.v)} />
         </Field>
         <Field label="Fecha de la factura" htmlFor="f-fecha">
           <input id="f-fecha" type="date" className="field" value={f.fecha} onChange={set('fecha')} />
@@ -76,23 +101,71 @@ function FacturaForm({ row, onSaved, onCancel }) {
         <Field label="N.º de factura (opcional)" htmlFor="f-num">
           <input id="f-num" className="field" value={f.factura} onChange={set('factura')} placeholder="Ej: FE-1234" />
         </Field>
-        <Field label="Qué se compró (opcional)" htmlFor="f-conc">
+        {!personal && (
+          <Field label="NIT / cédula del proveedor (opcional)" htmlFor="f-nit">
+            <input id="f-nit" className="field" value={f.nit} onChange={set('nit')} placeholder="900.123.456-7" />
+          </Field>
+        )}
+      </div>
+      <div className="grid sm:grid-cols-2 gap-4">
+        <Field label={personal ? 'Qué se pagó' : 'Qué se compró (opcional)'} htmlFor="f-conc">
           <input id="f-conc" className="field" value={f.concepto} onChange={set('concepto')} placeholder="Ej: 2 reses en canal" />
         </Field>
+        {!personal && (
+          <Field label="Categoría del gasto" htmlFor="f-cat">
+            <input
+              id="f-cat"
+              className="field"
+              list="dl-cat-pagar"
+              value={f.categoria}
+              onChange={(e) => {
+                tocoCategoria.current = true;
+                set('categoria')(e);
+              }}
+              placeholder="Ej: Compra de mercancía"
+            />
+            <DataList id="dl-cat-pagar" items={[...sug.categorias, ...CATEGORIAS_GASTO]} />
+          </Field>
+        )}
       </div>
       <div className="grid sm:grid-cols-2 gap-4">
         <Field label="Valor total de la factura" htmlFor="f-monto">
           <NumberInput id="f-monto" money value={f.monto} onChange={set('monto')} placeholder="0" />
         </Field>
+        {!personal && (
+          <Field label="IVA incluido en ese valor" htmlFor="f-iva" hint="La carne y muchos alimentos son 0 % (excluidos).">
+            <select id="f-iva" className="field" value={f.iva_tarifa} onChange={(e) => set('iva_tarifa')(Number(e.target.value))}>
+              {IVA_TARIFAS.map((t) => (
+                <option key={t.value} value={t.value}>{t.label}</option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </div>
+      {iva && tarifa > 0 && (
+        <div className="rounded-xl bg-field px-4 py-3 grid grid-cols-2 gap-2 text-center">
+          <div>
+            <div className="text-xs text-ink-soft">Base (sin IVA)</div>
+            <div className="font-semibold">{cop(iva.base)}</div>
+          </div>
+          <div>
+            <div className="text-xs text-ink-soft">IVA {num(tarifa)} %</div>
+            <div className="font-semibold">{cop(iva.iva)}</div>
+          </div>
+        </div>
+      )}
+      <div className="grid sm:grid-cols-2 gap-4">
         {!row ? (
           <Field label="Abono que diste hoy (opcional)" htmlFor="f-ini">
             <NumberInput id="f-ini" money value={f.abono_inicial} onChange={set('abono_inicial')} placeholder="0" />
           </Field>
-        ) : (
-          <Field label="Fecha límite de pago (opcional)" htmlFor="f-venc">
-            <input id="f-venc" type="date" className="field" value={f.fecha_vencimiento} min={f.fecha} onChange={set('fecha_vencimiento')} />
-          </Field>
-        )}
+        ) : null}
+        <Field label="Fecha límite de pago (opcional)" htmlFor="f-venc">
+          <input id="f-venc" type="date" className="field" value={f.fecha_vencimiento} min={f.fecha} onChange={set('fecha_vencimiento')} />
+        </Field>
+        <Field label="Nota (opcional)" htmlFor="f-nota" className={row ? '' : 'sm:col-span-2'}>
+          <input id="f-nota" className="field" value={f.nota} onChange={set('nota')} />
+        </Field>
       </div>
       {!row && monto > 0 && (
         <div className="rounded-xl bg-field px-4 py-3 flex items-center justify-between gap-3">
@@ -102,16 +175,6 @@ function FacturaForm({ row, onSaved, onCancel }) {
           </span>
         </div>
       )}
-      <div className="grid sm:grid-cols-2 gap-4">
-        {!row && (
-          <Field label="Fecha límite de pago (opcional)" htmlFor="f-venc">
-            <input id="f-venc" type="date" className="field" value={f.fecha_vencimiento} min={f.fecha} onChange={set('fecha_vencimiento')} />
-          </Field>
-        )}
-        <Field label="Nota (opcional)" htmlFor="f-nota" className={row ? 'sm:col-span-2' : ''}>
-          <input id="f-nota" className="field" value={f.nota} onChange={set('nota')} />
-        </Field>
-      </div>
       <ErrorBox>{err}</ErrorBox>
       <div className="grid grid-cols-2 gap-3 pt-1">
         <button type="button" className="btn btn-quiet" onClick={onCancel} disabled={busy}>Cancelar</button>
@@ -136,7 +199,7 @@ export default function PorPagar() {
   const { empresas, user } = useApp();
   const [params, setParams] = useSearchParams();
   const [empresa, setEmpresa] = useState(0);
-  const [estado, setEstado] = useState('abiertas');
+  const [estado, setEstado] = useState(() => (['abiertas', 'pagadas', 'todas'].includes(params.get('estado')) ? params.get('estado') : 'abiertas'));
   const [q, setQ] = useState('');
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
@@ -189,8 +252,8 @@ export default function PorPagar() {
   function exportar() {
     downloadCsv(
       `facturas_proveedores_${localToday()}.csv`,
-      ['Fecha', 'Empresa', 'Proveedor', 'Factura', 'Concepto', 'Valor', 'Abonado', 'Saldo', 'Fecha límite', 'Nota'],
-      data.rows.map((r) => [r.fecha, r.empresa, r.acreedor, r.factura, r.concepto, r.monto, r.abonado, r.saldo, r.fecha_vencimiento, r.nota])
+      ['Fecha', 'Empresa', 'Proveedor', 'NIT', 'Factura', 'Categoría', 'Concepto', 'Valor', 'Abonado', 'Saldo', 'Fecha límite', 'Nota'],
+      data.rows.map((r) => [r.fecha, r.empresa, r.acreedor, r.nit, r.factura, r.categoria, r.concepto, r.monto, r.abonado, r.saldo, r.fecha_vencimiento, r.nota])
     );
   }
 
@@ -201,7 +264,7 @@ export default function PorPagar() {
       <CuentasTabs />
       <PageHeader
         title="Por pagar a proveedores"
-        subtitle="Registra la factura, ve abonando cuando puedas y mira cuánto falta."
+        subtitle="Cada factura cuenta como gasto de su empresa desde su fecha. Ve abonando cuando puedas y mira cuánto falta."
         action={
           <button className="btn btn-primary" onClick={() => setModal({ kind: 'factura' })}>
             <IconPlus /> Nueva factura
@@ -306,7 +369,7 @@ export default function PorPagar() {
                               ) : null}
                             </div>
                             <div className="text-sm text-ink-soft mt-0.5">
-                              {[r.concepto, shortDay(r.fecha), r.fecha_vencimiento ? `pagar antes del ${shortDay(r.fecha_vencimiento)}` : null].filter(Boolean).join(' · ')}
+                              {[r.concepto, r.categoria, shortDay(r.fecha), r.fecha_vencimiento ? `pagar antes del ${shortDay(r.fecha_vencimiento)}` : null].filter(Boolean).join(' · ')}
                             </div>
                             {!empresa && r.empresa && <div className="text-sm mt-1"><EmpresaTag nombre={r.empresa} color={r.empresa_color} /></div>}
                           </div>
